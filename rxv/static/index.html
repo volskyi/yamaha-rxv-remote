@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111418">
+<title>RX-V2700</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --text: #16191d; --muted: #6b7280;
+    --line: #e3e6ea; --accent: #6b4ce6; --accent-text: #ffffff; --danger: #d14343;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111418; --card: #1a1e24; --text: #e8eaed; --muted: #9aa1ab;
+      --line: #2a3038; --accent: #8b72ff; --accent-text: #0e0b1a; --danger: #ff6b6b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  main { max-width: 480px; margin: 0 auto; padding: 16px; display: grid; gap: 12px; }
+  header { display: flex; align-items: center; justify-content: space-between; }
+  h1 { font-size: 20px; margin: 0; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); margin-right: 6px; }
+  .dot.ok { background: #2fb36d; }
+  #link { color: var(--muted); font-size: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .spread { justify-content: space-between; }
+  .label { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 8px; }
+  button {
+    font: inherit; color: var(--text); background: transparent; border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 14px; cursor: pointer; min-height: 44px;
+  }
+  button:active { transform: scale(.97); }
+  button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button:disabled { opacity: .4; }
+  #power { width: 64px; height: 64px; border-radius: 50%; font-size: 26px; }
+  #volume-value { font-size: 44px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #volume-value small { font-size: 18px; color: var(--muted); font-weight: 400; }
+  input[type=range] { width: 100%; accent-color: var(--accent); height: 32px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .grid button { padding: 10px 4px; font-size: 14px; }
+  select { width: 100%; font: inherit; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); min-height: 44px; }
+  .off main > .card:not(#power-card) { opacity: .45; pointer-events: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>RX-V2700</h1>
+    <span id="link"><span class="dot" id="dot"></span><span id="link-text">з'єднання…</span></span>
+  </header>
+
+  <section class="card row spread" id="power-card">
+    <div>
+      <div class="label">Живлення</div>
+      <div id="summary">—</div>
+    </div>
+    <button id="power" aria-label="Живлення">⏻</button>
+  </section>
+
+  <section class="card">
+    <div class="row spread">
+      <div class="label">Гучність</div>
+      <button id="mute">Mute</button>
+    </div>
+    <div class="row spread">
+      <button id="vol-down" aria-label="Тихіше">−</button>
+      <div id="volume-value">—<small> dB</small></div>
+      <button id="vol-up" aria-label="Гучніше">+</button>
+    </div>
+    <input type="range" id="volume" min="-80" max="16.5" step="0.5" aria-label="Гучність">
+  </section>
+
+  <section class="card">
+    <div class="row spread">
+      <div class="label">Сабвуфер</div>
+      <div id="sub-value">—</div>
+    </div>
+    <div class="row">
+      <button id="sub-down" aria-label="Сабвуфер тихіше">−</button>
+      <input type="range" id="sub" min="-10" max="10" step="0.5" aria-label="Рівень сабвуфера">
+      <button id="sub-up" aria-label="Сабвуфер гучніше">+</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="label">Вхід</div>
+    <div class="grid" id="inputs"></div>
+  </section>
+
+  <section class="card">
+    <div class="label">Режим звуку</div>
+    <select id="program"></select>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let state = {};
+let dragging = false;
+let subDragging = false;
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  if (!r.ok) console.warn(path, r.status, await r.text());
+}
+
+function fmtDb(v) { return v === null || v === undefined ? "—" : (v > 0 ? "+" : "") + v.toFixed(1); }
+
+function render() {
+  const on = !!state.main_power;
+  document.body.classList.toggle("off", !on);
+  $("dot").classList.toggle("ok", !!state.connected);
+  $("link-text").textContent = state.connected ? "на зв'язку" : "немає зв'язку";
+  $("power").classList.toggle("on", on);
+  $("summary").textContent = !state.connected ? "—" : on ? `${state.input || "?"} · ${state.program || "?"}` : "Standby";
+  $("volume-value").firstChild.textContent = fmtDb(state.volume);
+  if (!dragging && typeof state.volume === "number") $("volume").value = state.volume;
+  $("mute").classList.toggle("on", !!state.mute);
+  $("sub-value").textContent = fmtDb(state.subwoofer_level) + " dB";
+  if (!subDragging && typeof state.subwoofer_level === "number") $("sub").value = state.subwoofer_level;
+  for (const b of $("inputs").children) b.classList.toggle("on", b.dataset.name === state.input);
+  if (state.program && [...$("program").options].some(o => o.value === state.program)) $("program").value = state.program;
+}
+
+async function init() {
+  const opts = await (await fetch("/api/options")).json();
+  for (const name of opts.inputs) {
+    const b = document.createElement("button");
+    b.textContent = name; b.dataset.name = name;
+    b.onclick = () => post("/api/input", { name });
+    $("inputs").appendChild(b);
+  }
+  for (const name of opts.programs) $("program").add(new Option(name, name));
+  $("volume").min = opts.volume_min;
+  $("volume").max = opts.volume_max;
+  $("program").onchange = (e) => post("/api/program", { name: e.target.value });
+
+  $("power").onclick = () => post("/api/power", { on: !state.main_power });
+  $("mute").onclick = () => post("/api/mute", { on: !state.mute });
+  $("vol-up").onclick = () => post("/api/volume", { step: 1 });
+  $("vol-down").onclick = () => post("/api/volume", { step: -1 });
+
+  const slider = $("volume");
+  slider.oninput = () => { dragging = true; $("volume-value").firstChild.textContent = fmtDb(+slider.value); };
+  slider.onchange = async () => { await post("/api/volume", { db: +slider.value }); dragging = false; };
+
+  const sub = $("sub");
+  const setSub = (db) => post("/api/subwoofer", { db: Math.min(10, Math.max(-10, db)) });
+  sub.oninput = () => { subDragging = true; $("sub-value").textContent = fmtDb(+sub.value) + " dB"; };
+  sub.onchange = async () => { await setSub(+sub.value); subDragging = false; };
+  $("sub-up").onclick = () => setSub((state.subwoofer_level ?? 0) + 0.5);
+  $("sub-down").onclick = () => setSub((state.subwoofer_level ?? 0) - 0.5);
+
+  const es = new EventSource("/api/events");
+  es.onmessage = (e) => { state = JSON.parse(e.data); render(); };
+  es.onerror = () => { state.connected = false; render(); };
+}
+init();
+</script>
+</body>
+</html>
